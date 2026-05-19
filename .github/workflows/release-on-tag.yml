@@ -193,14 +193,18 @@ jobs:
             }
           }
 
+          $releaseId = "$($release.id)".Trim()
+          if ([string]::IsNullOrWhiteSpace($releaseId)) {
+            throw "Gitee release id is missing."
+          }
+
           foreach ($file in $files) {
             Write-Host "Uploading to Gitee release: $($file.Name)"
-            & curl.exe --fail-with-body -X POST `
-              -H "Content-Type: multipart/form-data" `
-              -F "access_token=$env:GITEE_TOKEN" `
-              -F "owner=$env:GITEE_OWNER" `
-              -F "repo=$env:GITEE_REPO" `
-              -F "release_id=$($release.id)" `
-              -F "file=@$($file.FullName)" `
-              "$baseUrl/releases/$($release.id)/attach_files" | Out-Null
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/releases/$releaseId/attach_files" -Form @{
+              access_token = $env:GITEE_TOKEN
+              owner = $env:GITEE_OWNER
+              repo = $env:GITEE_REPO
+              release_id = $releaseId
+              file = $file
+            } | Out-Null
           }
