@@ -44,7 +44,8 @@ jobs:
 
             $page = 1
             do {
-              $items = @(Invoke-RestMethod -Method Get -Uri "$baseUrl/releases?access_token=$token&page=$page&per_page=100")
+              $response = Invoke-RestMethod -Method Get -Uri "$baseUrl/releases?access_token=$token&page=$page&per_page=100"
+              $items = @($response)
               $matched = $items | Where-Object { $_.tag_name -eq $Tag } | Select-Object -First 1
               if ($matched) {
                 return $matched
