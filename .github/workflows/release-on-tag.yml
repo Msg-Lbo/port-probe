@@ -120,6 +120,22 @@ jobs:
           $baseUrl = "https://gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
           $releaseBody = "Release $tag"
 
+          function Get-GiteeReleaseByTag {
+            param([Parameter(Mandatory = $true)][string]$Tag)
+
+            $page = 1
+            do {
+              $items = @(Invoke-RestMethod -Method Get -Uri "$baseUrl/releases?access_token=$token&page=$page&per_page=100")
+              $matched = $items | Where-Object { $_.tag_name -eq $Tag } | Select-Object -First 1
+              if ($matched) {
+                return $matched
+              }
+              $page += 1
+            } while ($items.Count -eq 100)
+
+            return $null
+          }
+
           if (Test-Path "CHANGELOG.md") {
             $version = $tag.TrimStart("v")
             $escapedVersion = [regex]::Escape($version)
@@ -130,15 +146,18 @@ jobs:
             }
           }
 
-          $release = $null
-          try {
-            $release = Invoke-RestMethod -Method Get -Uri "$baseUrl/releases/tags/$tag?access_token=$token"
-            $release = Invoke-RestMethod -Method Patch -Uri "$baseUrl/releases/$($release.id)?access_token=$token" -Body @{
-              name = $tag
-              body = $releaseBody
-              prerelease = "false"
+          $release = Get-GiteeReleaseByTag -Tag $tag
+          if ($release) {
+            try {
+              $release = Invoke-RestMethod -Method Patch -Uri "$baseUrl/releases/$($release.id)?access_token=$token" -Body @{
+                name = $tag
+                body = $releaseBody
+                prerelease = "false"
+              }
+            } catch {
+              Write-Warning "Gitee release exists but update failed; continuing with existing release id $($release.id)."
             }
-          } catch {
+          } else {
             $release = Invoke-RestMethod -Method Post -Uri "$baseUrl/releases?access_token=$token" -Body @{
               tag_name = $tag
               name = $tag
@@ -157,7 +176,15 @@ jobs:
           $files += Get-ChildItem "installer_output/ProbeTool_Setup_x64_v*.exe" -File -ErrorAction Stop
           $files += Get-Item "installer_output/latest.json" -ErrorAction Stop
 
-          foreach ($existing in @($release.attach_files)) {
+          $existingFiles = @()
+          if ($release.PSObject.Properties.Name -contains "attach_files") {
+            $existingFiles += @($release.attach_files)
+          }
+          if ($release.PSObject.Properties.Name -contains "assets") {
+            $existingFiles += @($release.assets)
+          }
+
+          foreach ($existing in $existingFiles) {
             if (-not $existing.id -or -not $existing.name) {
               continue
             }

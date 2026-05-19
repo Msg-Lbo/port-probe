@@ -1,0 +1,121 @@
+name: Sync Gitee Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to sync
+        required: true
+        default: v1.0.7
+
+permissions:
+  contents: read
+
+jobs:
+  sync-gitee-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Sync GitHub assets to Gitee
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: msglbo
+          GITEE_REPO: port-probe
+          TAG_NAME: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if ([string]::IsNullOrWhiteSpace($env:GITEE_TOKEN)) {
+            throw "GITEE_TOKEN secret is required to publish Gitee releases."
+          }
+
+          $tag = $env:TAG_NAME.Trim()
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw "tag input is required."
+          }
+
+          $token = [System.Uri]::EscapeDataString($env:GITEE_TOKEN)
+          $baseUrl = "https://gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
+
+          function Get-GiteeReleaseByTag {
+            param([Parameter(Mandatory = $true)][string]$Tag)
+
+            $page = 1
+            do {
+              $items = @(Invoke-RestMethod -Method Get -Uri "$baseUrl/releases?access_token=$token&page=$page&per_page=100")
+              $matched = $items | Where-Object { $_.tag_name -eq $Tag } | Select-Object -First 1
+              if ($matched) {
+                return $matched
+              }
+              $page += 1
+            } while ($items.Count -eq 100)
+
+            return $null
+          }
+
+          $release = Get-GiteeReleaseByTag -Tag $tag
+          if (-not $release) {
+            $release = Invoke-RestMethod -Method Post -Uri "$baseUrl/releases?access_token=$token" -Body @{
+              tag_name = $tag
+              name = $tag
+              body = "Release $tag"
+              prerelease = "false"
+            }
+          }
+
+          if (-not $release.id) {
+            throw "Gitee release id is missing."
+          }
+
+          $githubHeaders = @{
+            "Authorization" = "Bearer $env:GH_TOKEN"
+            "Accept" = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+            "User-Agent" = "port-probe-release-sync"
+          }
+          $githubRelease = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" -Headers $githubHeaders
+          $assets = @($githubRelease.assets) | Where-Object {
+            $_.name -eq "latest.json" -or
+            $_.name -eq "ProbeTool_x64_all_in_one.zip" -or
+            ($_.name -like "ProbeTool_Setup_x64_$tag.exe")
+          }
+
+          if ($assets.Count -lt 3) {
+            throw "Expected 3 GitHub release assets for $tag, found $($assets.Count)."
+          }
+
+          $downloadDir = Join-Path $env:RUNNER_TEMP "gitee-release-assets"
+          New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+
+          $files = @()
+          foreach ($asset in $assets) {
+            $path = Join-Path $downloadDir $asset.name
+            Write-Host "Downloading GitHub asset: $($asset.name)"
+            Invoke-WebRequest -Uri $asset.browser_download_url -Headers $githubHeaders -OutFile $path
+            $files += Get-Item $path
+          }
+
+          $existingFiles = @()
+          if ($release.PSObject.Properties.Name -contains "attach_files") {
+            $existingFiles += @($release.attach_files)
+          }
+          if ($release.PSObject.Properties.Name -contains "assets") {
+            $existingFiles += @($release.assets)
+          }
+
+          foreach ($existing in $existingFiles) {
+            if (-not $existing.id -or -not $existing.name) {
+              continue
+            }
+            if ($files.Name -contains $existing.name) {
+              Write-Host "Deleting existing Gitee asset: $($existing.name)"
+              Invoke-RestMethod -Method Delete -Uri "$baseUrl/releases/$($release.id)/attach_files/$($existing.id)?access_token=$token" | Out-Null
+            }
+          }
+
+          foreach ($file in $files) {
+            Write-Host "Uploading to Gitee release: $($file.Name)"
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/releases/$($release.id)/attach_files?access_token=$token" -Form @{ file = $file } | Out-Null
+          }
