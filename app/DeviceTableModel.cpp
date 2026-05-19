@@ -1,6 +1,25 @@
 #include "app/DeviceTableModel.h"
 
+#include <QSet>
+
 namespace pp {
+
+static QString deviceDedupeKey(const DeviceInfo& device)
+{
+    const auto sn = device.sn.trimmed();
+    if (!sn.isEmpty()) {
+        return QStringLiteral("sn:%1").arg(sn);
+    }
+    const auto mac = device.mac.trimmed();
+    if (!mac.isEmpty()) {
+        return QStringLiteral("mac:%1").arg(mac);
+    }
+    const auto ip = device.ip.trimmed();
+    if (!ip.isEmpty()) {
+        return QStringLiteral("ip:%1").arg(ip);
+    }
+    return {};
+}
 
 DeviceTableModel::DeviceTableModel(QObject* parent) : QAbstractTableModel(parent) {}
 
@@ -114,6 +133,33 @@ void DeviceTableModel::setDevices(QVector<DeviceInfo> devices)
     endResetModel();
 }
 
+int DeviceTableModel::appendDevices(const QVector<DeviceInfo>& devices)
+{
+    QSet<QString> seen;
+    for (const auto& device : _devices) {
+        const auto key = deviceDedupeKey(device);
+        if (!key.isEmpty()) {
+            seen.insert(key);
+        }
+    }
+
+    int added = 0;
+    for (const auto& device : devices) {
+        const auto key = deviceDedupeKey(device);
+        if (key.isEmpty() || seen.contains(key)) {
+            continue;
+        }
+        const int row = _devices.size();
+        beginInsertRows(QModelIndex(), row, row);
+        _devices.push_back(device);
+        _selected.push_back(false);
+        endInsertRows();
+        seen.insert(key);
+        ++added;
+    }
+    return added;
+}
+
 QVector<DeviceInfo> DeviceTableModel::selectedDevices() const
 {
     QVector<DeviceInfo> out;
@@ -153,4 +199,3 @@ void DeviceTableModel::setAllSelected(bool selected)
 }
 
 } // namespace pp
-

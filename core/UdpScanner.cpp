@@ -74,7 +74,7 @@ static QString ipv4ToString(const in_addr& addr)
 
 UdpScanner::UdpScanner(const NicService& nicService) : _nicService(nicService) {}
 
-SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& cfg) const
+SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& cfg, ResponseCallback onResponse) const
 {
     if (!_nicService.isLocalIp(interfaceIp)) {
         SearchResult r;
@@ -120,6 +120,18 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             rawSock = INVALID_SOCKET;
         }
         WSACleanup();
+    };
+
+    auto recordResponse = [&](const DeviceResponse& resp) {
+        const QString key = resp.sourceIp + ":" + QString::number(resp.sourcePort) + ":" + resp.dataText.left(96);
+        if (seen.contains(key)) {
+            return;
+        }
+        seen.insert(key);
+        responses.push_back(resp);
+        if (onResponse) {
+            onResponse(resp);
+        }
     };
 
     try {
@@ -285,11 +297,7 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
                     resp.sourcePort = srcPort;
                     resp.dataText = decodePayload(data);
                     resp.dataHex = QString::fromLatin1(data.toHex());
-                    const QString key = resp.sourceIp + ":" + QString::number(resp.sourcePort) + ":" + resp.dataText.left(96);
-                    if (!seen.contains(key)) {
-                        seen.insert(key);
-                        responses.push_back(resp);
-                    }
+                    recordResponse(resp);
                 }
             }
 
@@ -333,11 +341,7 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             resp.sourcePort = srcPort;
             resp.dataText = decodePayload(data);
             resp.dataHex = QString::fromLatin1(data.toHex());
-            const QString key = resp.sourceIp + ":" + QString::number(resp.sourcePort) + ":" + resp.dataText.left(96);
-            if (!seen.contains(key)) {
-                seen.insert(key);
-                responses.push_back(resp);
-            }
+            recordResponse(resp);
         }
 
         // disable promiscuous receive
@@ -366,4 +370,3 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
 }
 
 } // namespace pp
-

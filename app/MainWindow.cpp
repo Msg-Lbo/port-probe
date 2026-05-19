@@ -34,6 +34,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QPointer>
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QPushButton>
@@ -54,7 +55,9 @@
 #include <QStyledItemDelegate>
 #include <QPainter>
 #include <QStyleOptionButton>
+#include <atomic>
 #include <functional>
+#include <memory>
 
 namespace pp {
 
@@ -481,11 +484,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
         }
 
         DeviceParser parser;
-        const auto devices = parser.parseDevices(result.responses);
-        _model->setDevices(devices);
+        _model->appendDevices(parser.parseDevices(result.responses));
         syncCornerSelectState();
         const int respCount = result.responses.size();
-        const int devCount = devices.size();
+        const int devCount = _model->devices().size();
         setBusy(false, QStringLiteral("设备数量：%1 台（回包 %2，解析 %3）").arg(devCount).arg(respCount).arg(devCount));
 
         if (respCount == 0) {
@@ -594,12 +596,34 @@ void MainWindow::detect()
         return;
     }
 
+    _model->setDevices({});
+    syncCornerSelectState();
     setBusy(true, QStringLiteral("正在探测设备，请稍候..."));
     const auto cfg = _cfg;
-    _detectWatcher->setFuture(QtConcurrent::run([ip, cfg]() {
+    QPointer<MainWindow> window(this);
+    auto responseCount = std::make_shared<std::atomic<int>>(0);
+    _detectWatcher->setFuture(QtConcurrent::run([ip, cfg, window, responseCount]() {
         NicService nic;
         UdpScanner scanner(nic);
-        return scanner.search(ip, cfg);
+        return scanner.search(ip, cfg, [window, responseCount](const DeviceResponse& response) {
+            const int count = responseCount->fetch_add(1) + 1;
+            if (!window) {
+                return;
+            }
+            QMetaObject::invokeMethod(window.data(), [window, response, count]() {
+                if (!window) {
+                    return;
+                }
+                DeviceParser parser;
+                window->_model->appendDevices(parser.parseDevices(QVector<DeviceResponse>{response}));
+                window->syncCornerSelectState();
+                if (window->_detectWatcher->isRunning()) {
+                    window->_status->setText(QStringLiteral("探测中... 已收到回包 %1，设备 %2 台")
+                        .arg(count)
+                        .arg(window->_model->devices().size()));
+                }
+            }, Qt::QueuedConnection);
+        });
     }));
 }
 

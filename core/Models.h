@@ -14,7 +14,7 @@ struct SearchConfig {
     int sourcePort = 36368;
     int destPort = 36369;
     QString destIp = QStringLiteral("255.255.255.255");
-    int timeoutSeconds = 3;
+    int timeoutSeconds = 20;
     QString broadcastDataHex = QStringLiteral("00037b226d6574686f64223a22474e542e736561726368222c22766572223a2231227d00");
 };
 
@@ -40,4 +40,3 @@ struct SearchResult {
 };
 
 } // namespace pp
-

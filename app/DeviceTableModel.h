@@ -31,6 +31,7 @@ public:
     bool setHeaderData(int section, Qt::Orientation orientation, const QVariant& value, int role) override;
 
     void setDevices(QVector<DeviceInfo> devices);
+    int appendDevices(const QVector<DeviceInfo>& devices);
     QVector<DeviceInfo> selectedDevices() const;
     bool allSelected() const;
     void setAllSelected(bool selected);
@@ -42,4 +43,3 @@ private:
 };
 
 } // namespace pp
-
