@@ -37,7 +37,7 @@ jobs:
           }
 
           $token = [System.Uri]::EscapeDataString($env:GITEE_TOKEN)
-          $baseUrl = "https://gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
+          $baseUrl = "https://api.gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
 
           function Get-GiteeReleaseByTag {
             param([Parameter(Mandatory = $true)][string]$Tag)

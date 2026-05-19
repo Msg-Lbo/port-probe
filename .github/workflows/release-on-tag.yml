@@ -117,7 +117,7 @@ jobs:
 
           $tag = $env:GITHUB_REF_NAME
           $token = [System.Uri]::EscapeDataString($env:GITEE_TOKEN)
-          $baseUrl = "https://gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
+          $baseUrl = "https://api.gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
           $releaseBody = "Release $tag"
 
           function Get-GiteeReleaseByTag {
