@@ -102,3 +102,71 @@ jobs:
             dist/ProbeTool_x64_all_in_one.zip
             installer_output/ProbeTool_Setup_x64_v*.exe
             installer_output/latest.json
+
+      - name: Create Gitee Release
+        shell: pwsh
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_OWNER: msglbo
+          GITEE_REPO: port-probe
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:GITEE_TOKEN)) {
+            throw "GITEE_TOKEN secret is required to publish Gitee releases. Add it in GitHub repository Settings > Secrets and variables > Actions."
+          }
+
+          $tag = $env:GITHUB_REF_NAME
+          $token = [System.Uri]::EscapeDataString($env:GITEE_TOKEN)
+          $baseUrl = "https://gitee.com/api/v5/repos/$($env:GITEE_OWNER)/$($env:GITEE_REPO)"
+          $releaseBody = "Release $tag"
+
+          if (Test-Path "CHANGELOG.md") {
+            $version = $tag.TrimStart("v")
+            $escapedVersion = [regex]::Escape($version)
+            $changelog = Get-Content -Path "CHANGELOG.md" -Raw -Encoding UTF8
+            $match = [regex]::Match($changelog, "(?ms)^##\s+v?$escapedVersion[^\r\n]*\r?\n(?<body>.*?)(?=^##\s+|\z)")
+            if ($match.Success -and -not [string]::IsNullOrWhiteSpace($match.Groups["body"].Value)) {
+              $releaseBody = $match.Groups["body"].Value.Trim()
+            }
+          }
+
+          $release = $null
+          try {
+            $release = Invoke-RestMethod -Method Get -Uri "$baseUrl/releases/tags/$tag?access_token=$token"
+            $release = Invoke-RestMethod -Method Patch -Uri "$baseUrl/releases/$($release.id)?access_token=$token" -Body @{
+              name = $tag
+              body = $releaseBody
+              prerelease = "false"
+            }
+          } catch {
+            $release = Invoke-RestMethod -Method Post -Uri "$baseUrl/releases?access_token=$token" -Body @{
+              tag_name = $tag
+              name = $tag
+              body = $releaseBody
+              target_commitish = $env:GITHUB_SHA
+              prerelease = "false"
+            }
+          }
+
+          if (-not $release.id) {
+            throw "Gitee release id is missing."
+          }
+
+          $files = @()
+          $files += Get-Item "dist/ProbeTool_x64_all_in_one.zip" -ErrorAction Stop
+          $files += Get-ChildItem "installer_output/ProbeTool_Setup_x64_v*.exe" -File -ErrorAction Stop
+          $files += Get-Item "installer_output/latest.json" -ErrorAction Stop
+
+          foreach ($existing in @($release.attach_files)) {
+            if (-not $existing.id -or -not $existing.name) {
+              continue
+            }
+            if ($files.Name -contains $existing.name) {
+              Invoke-RestMethod -Method Delete -Uri "$baseUrl/releases/$($release.id)/attach_files/$($existing.id)?access_token=$token" | Out-Null
+            }
+          }
+
+          foreach ($file in $files) {
+            Write-Host "Uploading to Gitee release: $($file.Name)"
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/releases/$($release.id)/attach_files?access_token=$token" -Form @{ file = $file } | Out-Null
+          }
