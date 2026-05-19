@@ -62,7 +62,7 @@
 namespace pp {
 
 #ifndef APP_VERSION
-#define APP_VERSION "1.0.6"
+#define APP_VERSION "1.0.7"
 #endif
 
 static const char* kReleaseApiUrl = "https://api.github.com/repos/Msg-Lbo/port-probe/releases/latest";

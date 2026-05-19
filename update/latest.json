@@ -1,8 +1,9 @@
 {
-  "version": "1.0.5",
-  "download_url": "https://gitee.com/msglbo/port-probe/releases/download/v1.0.5/ProbeTool_Setup_x64_v1.0.5.exe",
-  "release_url": "https://gitee.com/msglbo/port-probe/releases/tag/v1.0.5",
+  "version": "1.0.7",
+  "download_url": "https://gitee.com/msglbo/port-probe/releases/download/v1.0.7/ProbeTool_Setup_x64_v1.0.7.exe",
+  "release_url": "https://gitee.com/msglbo/port-probe/releases/tag/v1.0.7",
   "changelog": [
-    "版本更新弹窗增加更新源显示，便于确认当前使用 Gitee 或内网清单。"
+    "默认探测超时时间调整为 20 秒。",
+    "探测过程中收到并解析到设备后立即显示，不再等待超时结束后统一刷新。"
   ]
 }
