@@ -319,6 +319,7 @@ D:/Desktop/端口探测工具/core/Hex.h
 D:/Desktop/端口探测工具/core/DeviceParser.h
 D:/Desktop/端口探测工具/core/NicService.h
 D:/Desktop/端口探测工具/core/UdpScanner.h
+D:/Desktop/端口探测工具/third_party/qrcodegen/qrcodegen.hpp
 D:/Desktop/端口探测工具/app/ConfigDialog.cpp
 D:/Desktop/端口探测工具/app/DeviceTableModel.cpp
 D:/Desktop/端口探测工具/app/MainWindow.cpp
@@ -330,3 +331,4 @@ D:/Desktop/端口探测工具/core/DeviceParser.cpp
 D:/Desktop/端口探测工具/core/Hex.cpp
 D:/Desktop/端口探测工具/core/NicService.cpp
 D:/Desktop/端口探测工具/core/UdpScanner.cpp
+D:/Desktop/端口探测工具/third_party/qrcodegen/qrcodegen.cpp

@@ -2,6 +2,7 @@ D:\Desktop\端口探测工具\app\main.cpp;D:\Desktop\端口探测工具\out\bui
 D:\Desktop\端口探测工具\app\MainWindow.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\MainWindow.obj
 D:\Desktop\端口探测工具\app\ConfigDialog.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\ConfigDialog.obj
 D:\Desktop\端口探测工具\app\QrCodeDialog.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\QrCodeDialog.obj
+D:\Desktop\端口探测工具\third_party\qrcodegen\qrcodegen.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\qrcodegen.obj
 D:\Desktop\端口探测工具\app\DeviceTableModel.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\DeviceTableModel.obj
 D:\Desktop\端口探测工具\core\Hex.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\Hex.obj
 D:\Desktop\端口探测工具\core\SettingsStore.cpp;D:\Desktop\端口探测工具\out\build\win7-x64\PortProbeQt.dir\Release\SettingsStore.obj
