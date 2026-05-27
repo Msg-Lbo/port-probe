@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(PortProbeQt VERSION 1.0.7 LANGUAGES CXX)
+project(PortProbeQt VERSION 1.0.8 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,8 @@ add_executable(PortProbeQt WIN32
   app/ConfigDialog.cpp
   app/QrCodeDialog.h
   app/QrCodeDialog.cpp
+  third_party/qrcodegen/qrcodegen.cpp
+  third_party/qrcodegen/qrcodegen.hpp
   app/DeviceTableModel.h
   app/DeviceTableModel.cpp
   core/Models.h

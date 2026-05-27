@@ -1,19 +1,57 @@
 #include "app/QrCodeDialog.h"
 
+#include "third_party/qrcodegen/qrcodegen.hpp"
+
 #include <QDialogButtonBox>
 #include <QImage>
 #include <QLabel>
-#include <QProgressBar>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
+#include <QPainter>
 #include <QPixmap>
-#include <QTimer>
-#include <QUrl>
-#include <QUrlQuery>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <exception>
+
 namespace pp {
+
+namespace {
+
+QImage makeQrImage(const QString& payload, int targetSize)
+{
+    const QByteArray utf8 = payload.toUtf8();
+    const qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(
+        utf8.constData(),
+        qrcodegen::QrCode::Ecc::MEDIUM);
+
+    const int modules = qr.getSize();
+    constexpr int border = 4;
+    const int total = modules + border * 2;
+    const int scale = std::max(1, targetSize / total);
+    const int imageSize = total * scale;
+
+    QImage image(imageSize, imageSize, QImage::Format_RGB32);
+    image.fill(Qt::white);
+
+    QPainter painter(&image);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::black);
+    for (int y = 0; y < modules; ++y) {
+        for (int x = 0; x < modules; ++x) {
+            if (qr.getModule(x, y)) {
+                painter.fillRect(
+                    (x + border) * scale,
+                    (y + border) * scale,
+                    scale,
+                    scale,
+                    Qt::black);
+            }
+        }
+    }
+
+    return image;
+}
+
+} // namespace
 
 QrCodeDialog::QrCodeDialog(const QString& payload, QWidget* parent)
     : QDialog(parent), _payload(payload)
@@ -24,14 +62,9 @@ QrCodeDialog::QrCodeDialog(const QString& payload, QWidget* parent)
     _imageLabel = new QLabel(this);
     _imageLabel->setMinimumSize(360, 360);
     _imageLabel->setAlignment(Qt::AlignCenter);
-    _imageLabel->setText(QStringLiteral(""));
 
-    _statusLabel = new QLabel(QStringLiteral("二维码加载中，请稍候..."), this);
+    _statusLabel = new QLabel(this);
     _statusLabel->setAlignment(Qt::AlignCenter);
-
-    _loading = new QProgressBar(this);
-    _loading->setRange(0, 0);
-    _loading->setTextVisible(false);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -40,58 +73,26 @@ QrCodeDialog::QrCodeDialog(const QString& payload, QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(_imageLabel, 1);
     layout->addWidget(_statusLabel);
-    layout->addWidget(_loading);
     layout->addWidget(buttons);
     setLayout(layout);
 
-    _manager = new QNetworkAccessManager(this);
-    QTimer::singleShot(0, this, &QrCodeDialog::startRequest);
+    renderPayload();
 }
 
-void QrCodeDialog::startRequest()
+void QrCodeDialog::renderPayload()
 {
-    // Use HTTP endpoint to avoid TLS backend dependency issues on older systems.
-    QUrl url(QStringLiteral("http://api.qrserver.com/v1/create-qr-code/"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("size"), QStringLiteral("360x360"));
-    query.addQueryItem(QStringLiteral("data"), _payload);
-    url.setQuery(query);
-    QNetworkRequest req(url);
-    _reply = _manager->get(req);
-    connect(_reply, &QNetworkReply::finished, this, &QrCodeDialog::onReplyFinished);
-}
-
-void QrCodeDialog::onReplyFinished()
-{
-    if (_reply == nullptr) {
-        return;
+    try {
+        const QImage image = makeQrImage(_payload, 360);
+        _statusLabel->setText(QStringLiteral("已生成"));
+        _imageLabel->setPixmap(QPixmap::fromImage(image).scaled(
+            _imageLabel->size(),
+            Qt::KeepAspectRatio,
+            Qt::SmoothTransformation));
+    } catch (const std::exception& ex) {
+        _statusLabel->setText(QStringLiteral("二维码生成失败：%1").arg(QString::fromLocal8Bit(ex.what())));
+    } catch (...) {
+        _statusLabel->setText(QStringLiteral("二维码生成失败"));
     }
-
-    if (_reply->error() != QNetworkReply::NoError) {
-        _statusLabel->setText(QStringLiteral("二维码生成失败：%1").arg(_reply->errorString()));
-        _loading->hide();
-        _reply->deleteLater();
-        _reply = nullptr;
-        return;
-    }
-
-    QImage image;
-    const auto bytes = _reply->readAll();
-    _reply->deleteLater();
-    _reply = nullptr;
-    if (!image.loadFromData(bytes)) {
-        _statusLabel->setText(QStringLiteral("二维码图片解析失败"));
-        _loading->hide();
-        return;
-    }
-
-    _statusLabel->setText(QStringLiteral("已生成"));
-    _loading->hide();
-    _imageLabel->setPixmap(QPixmap::fromImage(image).scaled(
-        _imageLabel->size(),
-        Qt::KeepAspectRatio,
-        Qt::SmoothTransformation));
 }
 
 } // namespace pp
-
