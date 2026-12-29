@@ -101,7 +101,6 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
     }
 
     SOCKET sendSock = INVALID_SOCKET;
-    SOCKET recvSock = INVALID_SOCKET;
     SOCKET rawSock = INVALID_SOCKET;
     QVector<DeviceResponse> responses;
     QSet<QString> seen;
@@ -111,10 +110,6 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             closesocket(sendSock);
             sendSock = INVALID_SOCKET;
         }
-        if (recvSock != INVALID_SOCKET) {
-            closesocket(recvSock);
-            recvSock = INVALID_SOCKET;
-        }
         if (rawSock != INVALID_SOCKET) {
             closesocket(rawSock);
             rawSock = INVALID_SOCKET;
@@ -123,7 +118,7 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
     };
 
     auto recordResponse = [&](const DeviceResponse& resp) {
-        const QString key = resp.sourceIp + ":" + QString::number(resp.sourcePort) + ":" + resp.dataText.left(96);
+        const QString key = resp.sourceIp + ":" + QString::number(resp.sourcePort) + ":" + resp.dataHex;
         if (seen.contains(key)) {
             return;
         }
@@ -135,7 +130,7 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
     };
 
     try {
-        // UDP send (WinSock) - keep behavior close to previous C# implementation.
+        // 收发共用同一 UDP 套接字，避免重复绑定同一源端口后回包落点不确定。
         sendSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sendSock == INVALID_SOCKET) {
             SearchResult r;
@@ -174,26 +169,6 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             return r;
         }
 
-        // UDP receive channel (more stable on some Qt5/Win7 environments)
-        recvSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (recvSock == INVALID_SOCKET) {
-            SearchResult r;
-            r.success = false;
-            r.error = QStringLiteral("网络错误: 创建 UDP 接收套接字失败");
-            cleanup();
-            return r;
-        }
-        setsockopt(recvSock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
-        if (bind(recvSock, reinterpret_cast<sockaddr*>(&sendBindAddr), sizeof(sendBindAddr)) == SOCKET_ERROR) {
-            SearchResult r;
-            r.success = false;
-            r.error = QStringLiteral("网络错误: 接收套接字绑定失败（端口可能被占用）");
-            cleanup();
-            return r;
-        }
-        DWORD recvTimeoutMs = 200;
-        setsockopt(recvSock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&recvTimeoutMs), sizeof(recvTimeoutMs));
-
         // Raw receive (WinSock): requires admin for SIO_RCVALL.
         rawSock = socket(AF_INET, SOCK_RAW, IPPROTO_IP);
         if (rawSock == INVALID_SOCKET) {
@@ -227,8 +202,8 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
 
         // enable promiscuous receive
         DWORD inBuf = 1;
-        DWORD outBuf = 0;
-        if (WSAIoctl(rawSock, SIO_RCVALL, &inBuf, sizeof(inBuf), &outBuf, sizeof(outBuf), &outBuf, nullptr, nullptr) == SOCKET_ERROR) {
+        DWORD bytesReturned = 0;
+        if (WSAIoctl(rawSock, SIO_RCVALL, &inBuf, sizeof(inBuf), nullptr, 0, &bytesReturned, nullptr, nullptr) == SOCKET_ERROR) {
             const int err = WSAGetLastError();
             SearchResult r;
             r.success = false;
@@ -238,10 +213,6 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             cleanup();
             return r;
         }
-
-        // set recv timeout
-        DWORD timeoutMs = 500;
-        setsockopt(rawSock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
 
         // send broadcast
         sockaddr_in destAddr {};
@@ -269,6 +240,20 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
             return r;
         }
 
+        u_long nonBlocking = 1;
+        ioctlsocket(sendSock, FIONBIO, &nonBlocking);
+        ioctlsocket(rawSock, FIONBIO, &nonBlocking);
+
+        // 统一构造并记录直收和 Raw Socket 捕获到的设备回包。
+        auto recordPayload = [&](const QString& sourceIp, int sourcePort, const QByteArray& data) {
+            DeviceResponse resp;
+            resp.sourceIp = sourceIp;
+            resp.sourcePort = sourcePort;
+            resp.dataText = decodePayload(data);
+            resp.dataHex = QString::fromLatin1(data.toHex());
+            recordResponse(resp);
+        };
+
         QElapsedTimer t;
         t.start();
         const qint64 totalMs = static_cast<qint64>(cfg.timeoutSeconds) * 1000;
@@ -277,77 +262,79 @@ SearchResult UdpScanner::search(const QString& interfaceIp, const SearchConfig& 
         buffer.resize(65535);
 
         while (t.elapsed() < totalMs) {
-            // 1) UDP direct receive
-            sockaddr_in fromAddr {};
-            int fromLen = sizeof(fromAddr);
-            const int udpReceived = recvfrom(
-                recvSock,
-                buffer.data(),
-                buffer.size(),
-                0,
-                reinterpret_cast<sockaddr*>(&fromAddr),
-                &fromLen);
-            if (udpReceived > 0) {
-                const QString srcIp = ipv4ToString(fromAddr.sin_addr);
-                const int srcPort = ntohs(fromAddr.sin_port);
-                if (srcPort == cfg.destPort) {
-                    const QByteArray data = buffer.left(udpReceived);
-                    DeviceResponse resp;
-                    resp.sourceIp = srcIp;
-                    resp.sourcePort = srcPort;
-                    resp.dataText = decodePayload(data);
-                    resp.dataHex = QString::fromLatin1(data.toHex());
-                    recordResponse(resp);
+            fd_set readSet;
+            FD_ZERO(&readSet);
+            FD_SET(sendSock, &readSet);
+            FD_SET(rawSock, &readSet);
+            timeval wait { 0, 100 * 1000 };
+            if (select(0, &readSet, nullptr, nullptr, &wait) <= 0) {
+                continue;
+            }
+
+            if (FD_ISSET(sendSock, &readSet)) {
+                while (true) {
+                    sockaddr_in fromAddr {};
+                    int fromLen = sizeof(fromAddr);
+                    const int udpReceived = recvfrom(
+                        sendSock,
+                        buffer.data(),
+                        buffer.size(),
+                        0,
+                        reinterpret_cast<sockaddr*>(&fromAddr),
+                        &fromLen);
+                    if (udpReceived <= 0) {
+                        break;
+                    }
+                    const int srcPort = ntohs(fromAddr.sin_port);
+                    if (srcPort != cfg.destPort) {
+                        continue;
+                    }
+                    recordPayload(ipv4ToString(fromAddr.sin_addr), srcPort, buffer.left(udpReceived));
                 }
             }
 
-            // 2) Raw receive fallback
-            int received = recv(rawSock, buffer.data(), buffer.size(), 0);
-            if (received <= 0) {
-                continue;
-            }
-            if (received < static_cast<int>(sizeof(IpHeader))) {
-                continue;
-            }
+            if (FD_ISSET(rawSock, &readSet)) {
+                while (true) {
+                    const int received = recv(rawSock, buffer.data(), buffer.size(), 0);
+                    if (received <= 0) {
+                        break;
+                    }
+                    if (received < static_cast<int>(sizeof(IpHeader))) {
+                        continue;
+                    }
 
-            const auto* ip = reinterpret_cast<const IpHeader*>(buffer.constData());
-            const int ihlBytes = readIhlBytes(ip->ver_ihl);
-            if (ihlBytes < 20 || received < ihlBytes + static_cast<int>(sizeof(UdpHeader))) {
-                continue;
-            }
-            if (ip->protocol != 17) {
-                continue;
-            }
+                    const auto* ip = reinterpret_cast<const IpHeader*>(buffer.constData());
+                    const int ihlBytes = readIhlBytes(ip->ver_ihl);
+                    if (ihlBytes < 20 || received < ihlBytes + static_cast<int>(sizeof(UdpHeader))) {
+                        continue;
+                    }
+                    if (ip->protocol != 17) {
+                        continue;
+                    }
 
-            const auto* udp = reinterpret_cast<const UdpHeader*>(buffer.constData() + ihlBytes);
-            const int srcPort = ntohs(udp->source);
-            const int dstPort = ntohs(udp->dest);
-            if (srcPort != cfg.destPort || dstPort != cfg.sourcePort) {
-                continue;
+                    const auto* udp = reinterpret_cast<const UdpHeader*>(buffer.constData() + ihlBytes);
+                    const int srcPort = ntohs(udp->source);
+                    const int dstPort = ntohs(udp->dest);
+                    if (srcPort != cfg.destPort || dstPort != cfg.sourcePort) {
+                        continue;
+                    }
+
+                    const int udpLen = ntohs(udp->len);
+                    const int dataLen = qMax(0, udpLen - 8);
+                    if (received < ihlBytes + 8 + dataLen) {
+                        continue;
+                    }
+
+                    in_addr srcAddr {};
+                    srcAddr.s_addr = ip->saddr;
+                    recordPayload(ipv4ToString(srcAddr), srcPort, buffer.mid(ihlBytes + 8, dataLen));
+                }
             }
-
-            const int udpLen = ntohs(udp->len);
-            const int dataLen = qMax(0, udpLen - 8);
-            if (received < ihlBytes + 8 + dataLen) {
-                continue;
-            }
-
-            const QByteArray data = buffer.mid(ihlBytes + 8, dataLen);
-
-            in_addr srcAddr {};
-            srcAddr.s_addr = ip->saddr;
-            DeviceResponse resp;
-            resp.sourceIp = ipv4ToString(srcAddr);
-            resp.sourcePort = srcPort;
-            resp.dataText = decodePayload(data);
-            resp.dataHex = QString::fromLatin1(data.toHex());
-            recordResponse(resp);
         }
 
         // disable promiscuous receive
         DWORD disable = 0;
-        DWORD bytes = 0;
-        WSAIoctl(rawSock, SIO_RCVALL, &disable, sizeof(disable), &outBuf, sizeof(outBuf), &bytes, nullptr, nullptr);
+        WSAIoctl(rawSock, SIO_RCVALL, &disable, sizeof(disable), nullptr, 0, &bytesReturned, nullptr, nullptr);
 
         SearchResult r;
         r.success = true;

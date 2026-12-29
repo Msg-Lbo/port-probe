@@ -1,9 +1,10 @@
 {
-  "version": "1.0.8",
-  "download_url": "https://gitee.com/msglbo/port-probe/releases/download/v1.0.8/ProbeTool_Setup_x64_v1.0.8.exe",
-  "release_url": "https://gitee.com/msglbo/port-probe/releases/tag/v1.0.8",
+  "version": "1.0.9",
+  "download_url": "https://gitee.com/msglbo/port-probe/releases/download/v1.0.9/ProbeTool_Setup_x64_v1.0.9.exe",
+  "release_url": "https://gitee.com/msglbo/port-probe/releases/tag/v1.0.9",
   "changelog": [
-    "二维码弹窗改为本地生成，不再依赖外部二维码接口或现场网络。",
-    "引入本地二维码生成库，减少 Win7/离线环境下二维码加载失败的问题。"
+    "修复多台设备使用相同 IP 时，回包去重误过滤导致只显示一台设备的问题。",
+    "修复 UDP 收发套接字重复绑定同一源端口及 Raw Socket 回包吞吐受限的问题。",
+    "设备列表继续按序列号（SN）识别并去重。"
   ]
 }
