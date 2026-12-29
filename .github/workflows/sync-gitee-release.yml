@@ -87,17 +87,6 @@ jobs:
             throw "Expected 3 GitHub release assets for $tag, found $($assets.Count)."
           }
 
-          $downloadDir = Join-Path $env:RUNNER_TEMP "gitee-release-assets"
-          New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
-
-          $files = @()
-          foreach ($asset in $assets) {
-            $path = Join-Path $downloadDir $asset.name
-            Write-Host "Downloading GitHub asset: $($asset.name)"
-            Invoke-WebRequest -Uri $asset.browser_download_url -Headers $githubHeaders -OutFile $path
-            $files += Get-Item $path
-          }
-
           $existingFiles = @()
           if ($release.PSObject.Properties.Name -contains "attach_files") {
             $existingFiles += @($release.attach_files)
@@ -105,15 +94,26 @@ jobs:
           if ($release.PSObject.Properties.Name -contains "assets") {
             $existingFiles += @($release.assets)
           }
+          $existingNames = @($existingFiles | Where-Object { $_.name } | ForEach-Object { $_.name })
 
-          foreach ($existing in $existingFiles) {
-            if (-not $existing.id -or -not $existing.name) {
+          $downloadDir = Join-Path $env:RUNNER_TEMP "gitee-release-assets"
+          New-Item -ItemType Directory -Force -Path $downloadDir | Out-Null
+
+          $files = @()
+          foreach ($asset in $assets) {
+            if ($existingNames -contains $asset.name) {
+              Write-Host "Gitee asset already exists, skipping: $($asset.name)"
               continue
             }
-            if ($files.Name -contains $existing.name) {
-              Write-Host "Deleting existing Gitee asset: $($existing.name)"
-              Invoke-RestMethod -Method Delete -Uri "$baseUrl/releases/$($release.id)/attach_files/$($existing.id)?access_token=$token" | Out-Null
-            }
+            $path = Join-Path $downloadDir $asset.name
+            Write-Host "Downloading GitHub asset: $($asset.name)"
+            Invoke-WebRequest -Uri $asset.browser_download_url -Headers $githubHeaders -OutFile $path
+            $files += Get-Item $path
+          }
+
+          if ($files.Count -eq 0) {
+            Write-Host "All release assets already exist on Gitee."
+            return
           }
 
           $releaseId = "$($release.id)".Trim()
@@ -126,8 +126,15 @@ jobs:
             $uploadUrl = "$baseUrl/releases/$releaseId/attach_files"
             $curlArgs = @(
               "--fail-with-body",
-              "--silent",
               "--show-error",
+              "--no-progress-meter",
+              "--http1.1",
+              "--connect-timeout", "30",
+              "--max-time", "900",
+              "--retry", "3",
+              "--retry-all-errors",
+              "--retry-delay", "5",
+              "--write-out", "HTTP %{http_code}, uploaded %{size_upload} bytes in %{time_total}s\n",
               "--request", "POST",
               "--form-string", "access_token=$($env:GITEE_TOKEN)",
               "--form-string", "owner=$($env:GITEE_OWNER)",
@@ -136,7 +143,7 @@ jobs:
               "--form", "file=@$($file.FullName)",
               $uploadUrl
             )
-            & curl.exe @curlArgs | Out-Null
+            & curl.exe @curlArgs
             if ($LASTEXITCODE -ne 0) {
               throw "Failed to upload $($file.Name) to Gitee release $releaseId."
             }

@@ -173,9 +173,9 @@ jobs:
           }
 
           $files = @()
-          $files += Get-Item "dist/ProbeTool_x64_all_in_one.zip" -ErrorAction Stop
-          $files += Get-ChildItem "installer_output/ProbeTool_Setup_x64_v*.exe" -File -ErrorAction Stop
           $files += Get-Item "installer_output/latest.json" -ErrorAction Stop
+          $files += Get-ChildItem "installer_output/ProbeTool_Setup_x64_v*.exe" -File -ErrorAction Stop
+          $files += Get-Item "dist/ProbeTool_x64_all_in_one.zip" -ErrorAction Stop
 
           $existingFiles = @()
           if ($release.PSObject.Properties.Name -contains "attach_files") {
@@ -204,8 +204,15 @@ jobs:
             $uploadUrl = "$baseUrl/releases/$releaseId/attach_files"
             $curlArgs = @(
               "--fail-with-body",
-              "--silent",
               "--show-error",
+              "--no-progress-meter",
+              "--http1.1",
+              "--connect-timeout", "30",
+              "--max-time", "900",
+              "--retry", "3",
+              "--retry-all-errors",
+              "--retry-delay", "5",
+              "--write-out", "HTTP %{http_code}, uploaded %{size_upload} bytes in %{time_total}s\n",
               "--request", "POST",
               "--form-string", "access_token=$($env:GITEE_TOKEN)",
               "--form-string", "owner=$($env:GITEE_OWNER)",
@@ -214,7 +221,7 @@ jobs:
               "--form", "file=@$($file.FullName)",
               $uploadUrl
             )
-            & curl.exe @curlArgs | Out-Null
+            & curl.exe @curlArgs
             if ($LASTEXITCODE -ne 0) {
               throw "Failed to upload $($file.Name) to Gitee release $releaseId."
             }
